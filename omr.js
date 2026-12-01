@@ -37,6 +37,31 @@
     return bin;
   }
 
+  // Adaptiv: Pixel ist "dunkel", wenn es deutlich dunkler als die lokale Umgebung ist
+  // (robust bei ungleichmaessiger Beleuchtung von Fotos)
+  function adaptiveBinarize(gray, w, h) {
+    var integral = new Float64Array((w + 1) * (h + 1));
+    for (var y = 0; y < h; y++) {
+      var rowSum = 0;
+      for (var x = 0; x < w; x++) {
+        rowSum += gray[y * w + x];
+        integral[(y + 1) * (w + 1) + (x + 1)] = integral[y * (w + 1) + (x + 1)] + rowSum;
+      }
+    }
+    var r = Math.max(8, Math.round(w / 90));
+    var bin = new Uint8Array(gray.length);
+    for (var y2 = 0; y2 < h; y2++) {
+      var y0 = Math.max(0, y2 - r), y1 = Math.min(h, y2 + r + 1);
+      for (var x2 = 0; x2 < w; x2++) {
+        var x0 = Math.max(0, x2 - r), x1 = Math.min(w, x2 + r + 1);
+        var sum = integral[y1 * (w + 1) + x1] - integral[y0 * (w + 1) + x1] - integral[y1 * (w + 1) + x0] + integral[y0 * (w + 1) + x0];
+        var mean = sum / ((y1 - y0) * (x1 - x0));
+        bin[y2 * w + x2] = gray[y2 * w + x2] < mean - 8 ? 1 : 0;
+      }
+    }
+    return bin;
+  }
+
   function rowProjection(bin, w, h) {
     var proj = new Float32Array(h);
     for (var y = 0; y < h; y++) {
@@ -64,7 +89,7 @@
     for (var y = 0; y < h; y++) if (proj[y] > maxProj) maxProj = proj[y];
     var thr = maxProj * 0.3;
     var bestLag = 10, bestScore = -1;
-    for (var lag = 6; lag <= 45; lag++) {
+    for (var lag = 8; lag <= 60; lag++) {
       var score = 0;
       for (var y2 = 0; y2 + lag < h; y2++) score += proj[y2] * proj[y2 + lag];
       score /= (h - lag);
@@ -73,29 +98,40 @@
     return { spacing: bestLag, threshold: thr };
   }
 
-  // Notensystem finden: oberste Linie = lokales Maximum, bei dem 5 Linien im Abstand s folgen
-  function findStaff(proj, spacing, h, thr) {
-    var bestTop = -1, bestSum = -1;
+  // Alle Notensysteme finden: oberste Linie = lokales Maximum, bei dem 5 Linien im Abstand s folgen
+  function findAllStaves(proj, spacing, h, thr) {
+    var candidates = [];
+    var bestSum = 0;
     for (var y0 = 2; y0 + 4 * spacing < h - 2; y0++) {
       if (proj[y0] < thr || proj[y0] < proj[y0 - 1] || proj[y0] < proj[y0 + 1]) continue;
       var sum = 0;
       for (var k = 0; k < 5; k++) sum += proj[y0 + k * spacing];
-      if (sum > bestSum) { bestSum = sum; bestTop = y0; }
+      if (sum > bestSum) bestSum = sum;
+      candidates.push({ top: y0, sum: sum });
     }
-    if (bestTop < 0) return null;
-    var bestPhase = bestTop;
-    var lines = [];
-    for (var k2 = 0; k2 < 5; k2++) {
-      var center = Math.round(bestPhase + k2 * spacing);
-      // Zentrum in +-3 px feinjustieren
-      var bestY = center, bestV = -1;
-      for (var dy = -3; dy <= 3; dy++) {
-        var y2 = center + dy;
-        if (y2 >= 0 && y2 < h && proj[y2] > bestV) { bestV = proj[y2]; bestY = y2; }
+    if (!bestSum) return [];
+    // nur Kandidaten mit halbwegs starkem System behalten und ueberlappende zusammenfassen
+    var kept = candidates.filter(function (c) { return c.sum > bestSum * 0.45; });
+    kept.sort(function (a, b) { return a.top - b.top; });
+    var staves = [];
+    for (var i = 0; i < kept.length; i++) {
+      if (staves.length && kept[i].top - staves[staves.length - 1] < spacing * 4.5) continue;
+      staves.push(kept[i].top);
+    }
+    // Linien feinjustieren
+    return staves.map(function (top) {
+      var lines = [];
+      for (var k2 = 0; k2 < 5; k2++) {
+        var center = Math.round(top + k2 * spacing);
+        var bestY = center, bestV = -1;
+        for (var dy = -3; dy <= 3; dy++) {
+          var y2 = center + dy;
+          if (y2 >= 0 && y2 < h && proj[y2] > bestV) { bestV = proj[y2]; bestY = y2; }
+        }
+        lines.push(bestY);
       }
-      lines.push(bestY);
-    }
-    return lines;
+      return lines;
+    });
   }
 
   // Notenlinien entfernen (lange horizontale Laeufe), Notekoepfe/Stems bleiben:
@@ -190,37 +226,52 @@
     var data = ctx.getImageData(0, 0, w, h).data;
 
     var gray = toGray(data);
-    var thr = otsu(gray);
-    // Fallback, falls Otsu bei heller/dunkler Aufnahme kippt (zu wenige/zu viele "dunkle" Pixel)
+    var bin = adaptiveBinarize(gray, w, h);
+    // Fallback auf globales Otsu, falls die adaptive Binarisierung zu viel/wenig liefert
     var dark = 0;
-    for (var di = 0; di < gray.length; di++) if (gray[di] < thr) dark++;
-    var frac = dark / gray.length;
-    if (frac < 0.002 || frac > 0.6) thr = 128;
-    var bin = binarize(gray, thr);
+    for (var di = 0; di < bin.length; di++) dark += bin[di];
+    var frac = dark / bin.length;
+    if (frac < 0.002 || frac > 0.6) bin = binarize(gray, otsu(gray));
     var proj = rowProjection(bin, w, h);
     var est = estimateSpacing(proj, w);
     var s = est.spacing;
-    var lines = findStaff(proj, s, h, est.threshold);
-    if (!lines) return { ok: false, error: 'Kein Notensystem gefunden. Bitte ein Foto mit deutlich sichtbaren 5 Notenlinien laden.', notes: [] };
+    var staves = findAllStaves(proj, s, h, est.threshold);
+    if (!staves.length) return { ok: false, error: 'Kein Notensystem gefunden. Bitte ein Foto mit deutlich sichtbaren 5 Notenlinien laden.', notes: [] };
 
-    var cleaned = removeStaffLines(bin, w, h, lines, s);
+    var allLines = [];
+    staves.forEach(function (ls) { ls.forEach(function (l) { allLines.push(l); }); });
+    var cleaned = removeStaffLines(bin, w, h, allLines, s);
     var blobs = connectedComponents(cleaned, w, h);
 
-    var topLine = lines[0];
     var notes = [];
     for (var i = 0; i < blobs.length; i++) {
       var b = blobs[i];
-      // Notenkopf-Filter ueber die breiteste Zeile (Hals stoert nicht)
-      if (b.headW < s * 0.45 || b.headW > s * 2.6) continue;
+      // Notenkopf-Filter ueber die breiteste Zeile (Hals stoert nicht):
+      // ein Notenkopf ist etwa so breit wie ein Linienzwischenraum
+      if (b.headW < s * 0.65 || b.headW > s * 1.5) continue;
       if (b.area < s * s * 0.35) continue;
       if (b.h > s * 6) continue;
-      var step = Math.round((b.headY - topLine) / (s / 2)); // positiv = unterhalb der obersten Linie
+      // dem naechsten Notensystem zuordnen
+      var bestStaff = -1, bestStep = 0, bestDist = Infinity;
+      for (var st = 0; st < staves.length; st++) {
+        var step = Math.round((b.headY - staves[st][0]) / (s / 2)); // positiv = unterhalb der obersten Linie
+        var dist = Math.abs(step);
+        if (dist < bestDist) { bestDist = dist; bestStaff = st; bestStep = step; }
+      }
+      if (bestStaff < 0 || Math.abs(bestStep) > 10) continue; // nur Noten nahe einem System (filtert Text)
       var dur = b.headW < s * 1.15 ? 4 : (b.headW < s * 1.75 ? 2 : 1);
-      notes.push({ x: b.cx, step: step, dur: dur, w: b.w, h: b.h });
+      notes.push({ x: b.cx, staff: bestStaff, step: bestStep, dur: dur, w: b.w, h: b.h, area: b.area });
     }
-    notes.sort(function (a, b) { return a.x - b.x; });
-    if (!notes.length) return { ok: false, error: 'Notensystem gefunden, aber keine Notenkoepfe erkannt.', notes: [], spacing: s, topLine: topLine };
-    return { ok: true, notes: notes, spacing: s, topLine: topLine, width: w, height: h };
+    // Duplikate zusammenfassen (z. B. Kopf + Faehnchen): pro System und Position groessten Blob behalten
+    var byKey = {};
+    notes.forEach(function (n) {
+      var key = n.staff + ':' + Math.round(n.x / (s * 0.8));
+      if (!byKey[key] || byKey[key].area < n.area) byKey[key] = n;
+    });
+    notes = Object.keys(byKey).map(function (k) { return byKey[k]; });
+    notes.sort(function (a, b) { return a.staff - b.staff || a.x - b.x; });
+    if (!notes.length) return { ok: false, error: 'Notensystem gefunden, aber keine Notenkoepfe erkannt.', notes: [], spacing: s, staves: staves };
+    return { ok: true, notes: notes, spacing: s, staves: staves, width: w, height: h };
   }
 
   var api = { analyze: analyze };

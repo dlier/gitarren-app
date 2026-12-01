@@ -218,9 +218,10 @@
   /* ---------- Liste ---------- */
   function renderList(notes) {
     noteList.innerHTML = '';
+    var multiStaff = state.raw.staves && state.raw.staves.length > 1;
     notes.forEach(function (n) {
       var li = document.createElement('li');
-      li.textContent = n.name + ' – ';
+      li.textContent = (multiStaff ? 'System ' + (n.staff + 1) + ': ' : '') + n.name + ' – ';
       var chip = document.createElement('span');
       chip.className = 'tab-chip';
       chip.textContent = n.stringName + '-Saite, Bund ' + n.fret;

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gitarren-App – Noten scannen &amp; Tab anzeigen</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🎸 Gitarren-App</h1>
+  <p>Noten fotografieren oder laden – als <strong>Tabulatur</strong> oder <strong>Noten</strong> anzeigen.</p>
+</header>
+
+<main>
+  <section class="controls">
+    <label class="btn">
+      📷 Foto aufnehmen / Bild laden
+      <input type="file" id="fileInput" accept="image/*" capture="environment" hidden>
+    </label>
+    <button class="btn secondary" id="sampleBtn">✨ Beispiel laden</button>
+
+    <div class="options">
+      <label>Schlüssel
+        <select id="clefSelect"></select>
+      </label>
+      <label>Tonart
+        <select id="keySelect"></select>
+      </label>
+    </div>
+
+    <div class="view-toggle" role="tablist">
+      <button id="tabViewBtn" class="view-btn active">Tab</button>
+      <button id="noteViewBtn" class="view-btn">Noten</button>
+    </div>
+  </section>
+
+  <section id="dropZone" class="drop-zone">
+    <p>Bild hierher ziehen … oder oben auf „Foto aufnehmen / Bild laden“ klicken</p>
+    <canvas id="preview" class="preview hidden"></canvas>
+  </section>
+
+  <section id="result" class="result hidden">
+    <h2>Erkannte Noten <span id="noteCount"></span></h2>
+    <canvas id="output"></canvas>
+    <ol id="noteList" class="note-list"></ol>
+  </section>
+
+  <p id="status" class="status"></p>
+</main>
+
+<script src="music.js"></script>
+<script src="omr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
